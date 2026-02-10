@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="ja" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>将棋対決</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body {
+      box-sizing: border-box;
+    }
+    .shogi-font {
+      font-family: 'Noto Serif JP', serif;
+    }
+    .piece {
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .piece:hover {
+      transform: scale(1.05);
+    }
+    .piece.selected {
+      box-shadow: 0 0 0 3px #fbbf24;
+    }
+    .cell {
+      transition: background-color 0.15s ease;
+    }
+    .cell.can-move {
+      background-color: rgba(251, 191, 36, 0.4) !important;
+    }
+    .cell.can-move:hover {
+      background-color: rgba(251, 191, 36, 0.6) !important;
+    }
+    .enemy-piece {
+      transform: rotate(180deg);
+    }
+    .captured-piece {
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .captured-piece:hover {
+      transform: scale(1.1);
+    }
+    .captured-piece.selected {
+      box-shadow: 0 0 0 2px #fbbf24;
+      border-radius: 4px;
+    }
+  </style>
+  <style>@view-transition { navigation: auto; }</style>
+  <script src="/_sdk/data_sdk.js" type="text/javascript"></script>
+ </head>
+ <body class="h-full m-0 p-0">
+  <div id="app" class="h-full w-full bg-gradient-to-br from-amber-900 via-amber-800 to-stone-900 flex flex-col items-center justify-center p-4 overflow-auto">
+   <h1 id="game-title" class="shogi-font text-2xl md:text-3xl font-bold text-amber-100 mb-4 tracking-wider">将棋対決</h1>
+   <div id="status" class="shogi-font text-lg text-amber-200 mb-3">
+    あなたの番です
+   </div><!-- CPU持ち駒 -->
+   <div class="mb-2 flex items-center gap-2"><span class="shogi-font text-amber-300 text-sm">CPU持ち駒:</span>
+    <div id="cpu-captured" class="flex gap-1 flex-wrap min-h-[32px]"></div>
+   </div><!-- 将棋盤 -->
+   <div class="bg-amber-200 p-1 rounded shadow-2xl">
+    <div id="board" class="grid grid-cols-9 gap-0 border-2 border-amber-900"></div>
+   </div><!-- プレイヤー持ち駒 -->
+   <div class="mt-2 flex items-center gap-2"><span class="shogi-font text-amber-300 text-sm">持ち駒:</span>
+    <div id="player-captured" class="flex gap-1 flex-wrap min-h-[32px]"></div>
+   </div><!-- コントロール -->
+   <div class="mt-4 flex gap-3"><button id="reset-btn" class="shogi-font px-5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-bold transition-colors shadow-lg"> 最初から </button>
+   </div><!-- 勝敗モーダル -->
+   <div id="modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+    <div class="bg-amber-100 rounded-xl p-8 text-center shadow-2xl">
+     <div id="modal-message" class="shogi-font text-3xl font-bold text-amber-900 mb-4"></div><button id="modal-close" class="shogi-font px-6 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-bold transition-colors"> もう一度 </button>
+    </div>
+   </div>
+  </div>
+  <script>
+    const defaultConfig = {
+      game_title: '将棋対決',
+      background_color: '#78350f',
+      text_color: '#fef3c7',
+      board_color: '#fde68a',
+      accent_color: '#d97706'
+    };
+
+    let config = { ...defaultConfig };
+
+    // 駒の定義
+    const PIECES = {
+      KING: { name: '王', promoted: null },
+      ROOK: { name: '飛', promoted: '龍' },
+      BISHOP: { name: '角', promoted: '馬' },
+      GOLD: { name: '金', promoted: null },
+      SILVER: { name: '銀', promoted: '全' },
+      KNIGHT: { name: '桂', promoted: '圭' },
+      LANCE: { name: '香', promoted: '杏' },
+      PAWN: { name: '歩', promoted: 'と' }
+    };
+
+    // ゲーム状態
+    let board = [];
+    let selectedPiece = null;
+    let selectedCaptured = null;
+    let isPlayerTurn = true;
+    let playerCaptured = [];
+    let cpuCaptured = [];
+    let gameOver = false;
+
+    // 初期配置
+    function initBoard() {
+      board = Array(9).fill(null).map(() => Array(9).fill(null));
+      
+      // CPU側 (上)
+      board[0][0] = { type: 'LANCE', owner: 'cpu', promoted: false };
+      board[0][1] = { type: 'KNIGHT', owner: 'cpu', promoted: false };
+      board[0][2] = { type: 'SILVER', owner: 'cpu', promoted: false };
+      board[0][3] = { type: 'GOLD', owner: 'cpu', promoted: false };
+      board[0][4] = { type: 'KING', owner: 'cpu', promoted: false };
+      board[0][5] = { type: 'GOLD', owner: 'cpu', promoted: false };
+      board[0][6] = { type: 'SILVER', owner: 'cpu', promoted: false };
+      board[0][7] = { type: 'KNIGHT', owner: 'cpu', promoted: false };
+      board[0][8] = { type: 'LANCE', owner: 'cpu', promoted: false };
+      board[1][1] = { type: 'ROOK', owner: 'cpu', promoted: false };
+      board[1][7] = { type: 'BISHOP', owner: 'cpu', promoted: false };
+      for (let i = 0; i < 9; i++) {
+        board[2][i] = { type: 'PAWN', owner: 'cpu', promoted: false };
+      }
+      
+      // プレイヤー側 (下)
+      board[8][0] = { type: 'LANCE', owner: 'player', promoted: false };
+      board[8][1] = { type: 'KNIGHT', owner: 'player', promoted: false };
+      board[8][2] = { type: 'SILVER', owner: 'player', promoted: false };
+      board[8][3] = { type: 'GOLD', owner: 'player', promoted: false };
+      board[8][4] = { type: 'KING', owner: 'player', promoted: false };
+      board[8][5] = { type: 'GOLD', owner: 'player', promoted: false };
+      board[8][6] = { type: 'SILVER', owner: 'player', promoted: false };
+      board[8][7] = { type: 'KNIGHT', owner: 'player', promoted: false };
+      board[8][8] = { type: 'LANCE', owner: 'player', promoted: false };
+      board[7][7] = { type: 'ROOK', owner: 'player', promoted: false };
+      board[7][1] = { type: 'BISHOP', owner: 'player', promoted: false };
+      for (let i = 0; i < 9; i++) {
+        board[6][i] = { type: 'PAWN', owner: 'player', promoted: false };
+      }
+      
+      selectedPiece = null;
+      selectedCaptured = null;
+      isPlayerTurn = true;
+      playerCaptured = [];
+      cpuCaptured = [];
+      gameOver = false;
+    }
+
+    // 駒の表示名を取得
+    function getPieceName(piece) {
+      const pieceInfo = PIECES[piece.type];
+      if (piece.promoted && pieceInfo.promoted) {
+        return pieceInfo.promoted;
+      }
+      return pieceInfo.name;
+    }
+
+    // 盤面を描画
+    function renderBoard() {
+      const boardEl = document.getElementById('board');
+      boardEl.innerHTML = '';
+      
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell w-8 h-8 md:w-10 md:h-10 border border-amber-800 flex items-center justify-center bg-amber-200 relative';
+          cell.dataset.row = row;
+          cell.dataset.col = col;
+          
+          const piece = board[row][col];
+          if (piece) {
+            const pieceEl = document.createElement('div');
+            pieceEl.className = `piece shogi-font text-base md:text-lg font-bold ${piece.owner === 'cpu' ? 'enemy-piece text-red-800' : 'text-stone-900'}`;
+            if (piece.promoted) {
+              pieceEl.classList.add('text-red-700');
+            }
+            pieceEl.textContent = getPieceName(piece);
+            
+            if (selectedPiece && selectedPiece.row === row && selectedPiece.col === col) {
+              pieceEl.classList.add('selected');
+            }
+            
+            cell.appendChild(pieceEl);
+          }
+          
+          cell.addEventListener('click', () => handleCellClick(row, col));
+          boardEl.appendChild(cell);
+        }
+      }
+      
+      highlightMoves();
+    }
+
+    // 持ち駒を描画
+    function renderCaptured() {
+      const playerEl = document.getElementById('player-captured');
+      const cpuEl = document.getElementById('cpu-captured');
+      
+      playerEl.innerHTML = '';
+      cpuEl.innerHTML = '';
+      
+      playerCaptured.forEach((type, index) => {
+        const el = document.createElement('div');
+        el.className = `captured-piece shogi-font text-sm md:text-base font-bold text-stone-900 bg-amber-200 w-6 h-6 md:w-7 md:h-7 flex items-center justify-center rounded ${selectedCaptured && selectedCaptured.owner === 'player' && selectedCaptured.index === index ? 'selected' : ''}`;
+        el.textContent = PIECES[type].name;
+        el.addEventListener('click', () => handleCapturedClick('player', index, type));
+        playerEl.appendChild(el);
+      });
+      
+      cpuCaptured.forEach((type, index) => {
+        const el = document.createElement('div');
+        el.className = 'captured-piece shogi-font text-sm md:text-base font-bold text-red-800 bg-amber-200 w-6 h-6 md:w-7 md:h-7 flex items-center justify-center rounded enemy-piece';
+        el.textContent = PIECES[type].name;
+        cpuEl.appendChild(el);
+      });
+    }
+
+    // 移動可能なマスをハイライト
+    function highlightMoves() {
+      const cells = document.querySelectorAll('.cell');
+      cells.forEach(cell => cell.classList.remove('can-move'));
+      
+      if (selectedPiece) {
+        const moves = getValidMoves(selectedPiece.row, selectedPiece.col, board[selectedPiece.row][selectedPiece.col]);
+        moves.forEach(move => {
+          const cell = document.querySelector(`[data-row="${move.row}"][data-col="${move.col}"]`);
+          if (cell) cell.classList.add('can-move');
+        });
+      } else if (selectedCaptured && selectedCaptured.owner === 'player') {
+        const drops = getValidDrops(selectedCaptured.type);
+        drops.forEach(drop => {
+          const cell = document.querySelector(`[data-row="${drop.row}"][data-col="${drop.col}"]`);
+          if (cell) cell.classList.add('can-move');
+        });
+      }
+    }
+
+    // 有効な移動先を取得
+    function getValidMoves(row, col, piece) {
+      const moves = [];
+      if (!piece) return moves;
+      
+      const dir = piece.owner === 'player' ? -1 : 1;
+      const patterns = getMovePatterns(piece, dir);
+      
+      patterns.forEach(p => {
+        if (p.slide) {
+          // 飛び駒
+          for (let i = 1; i < 9; i++) {
+            const newRow = row + p.dr * i;
+            const newCol = col + p.dc * i;
+            if (newRow < 0 || newRow > 8 || newCol < 0 || newCol > 8) break;
+            const target = board[newRow][newCol];
+            if (target) {
+              if (target.owner !== piece.owner) {
+                moves.push({ row: newRow, col: newCol });
+              }
+              break;
+            }
+            moves.push({ row: newRow, col: newCol });
+          }
+        } else {
+          const newRow = row + p.dr;
+          const newCol = col + p.dc;
+          if (newRow >= 0 && newRow <= 8 && newCol >= 0 && newCol <= 8) {
+            const target = board[newRow][newCol];
+            if (!target || target.owner !== piece.owner) {
+              moves.push({ row: newRow, col: newCol });
+            }
+          }
+        }
+      });
+      
+      return moves;
+    }
+
+    // 駒の移動パターンを取得
+    function getMovePatterns(piece, dir) {
+      const patterns = [];
+      
+      if (piece.promoted) {
+        if (piece.type === 'ROOK') {
+          // 龍: 飛車 + 斜め1マス
+          patterns.push({ dr: -1, dc: 0, slide: true }, { dr: 1, dc: 0, slide: true });
+          patterns.push({ dr: 0, dc: -1, slide: true }, { dr: 0, dc: 1, slide: true });
+          patterns.push({ dr: -1, dc: -1 }, { dr: -1, dc: 1 }, { dr: 1, dc: -1 }, { dr: 1, dc: 1 });
+        } else if (piece.type === 'BISHOP') {
+          // 馬: 角 + 縦横1マス
+          patterns.push({ dr: -1, dc: -1, slide: true }, { dr: -1, dc: 1, slide: true });
+          patterns.push({ dr: 1, dc: -1, slide: true }, { dr: 1, dc: 1, slide: true });
+          patterns.push({ dr: -1, dc: 0 }, { dr: 1, dc: 0 }, { dr: 0, dc: -1 }, { dr: 0, dc: 1 });
+        } else {
+          // その他の成駒は金と同じ
+          patterns.push({ dr: dir, dc: -1 }, { dr: dir, dc: 0 }, { dr: dir, dc: 1 });
+          patterns.push({ dr: 0, dc: -1 }, { dr: 0, dc: 1 }, { dr: -dir, dc: 0 });
+        }
+      } else {
+        switch (piece.type) {
+          case 'KING':
+            patterns.push({ dr: -1, dc: -1 }, { dr: -1, dc: 0 }, { dr: -1, dc: 1 });
+            patterns.push({ dr: 0, dc: -1 }, { dr: 0, dc: 1 });
+            patterns.push({ dr: 1, dc: -1 }, { dr: 1, dc: 0 }, { dr: 1, dc: 1 });
+            break;
+          case 'ROOK':
+            patterns.push({ dr: -1, dc: 0, slide: true }, { dr: 1, dc: 0, slide: true });
+            patterns.push({ dr: 0, dc: -1, slide: true }, { dr: 0, dc: 1, slide: true });
+            break;
+          case 'BISHOP':
+            patterns.push({ dr: -1, dc: -1, slide: true }, { dr: -1, dc: 1, slide: true });
+            patterns.push({ dr: 1, dc: -1, slide: true }, { dr: 1, dc: 1, slide: true });
+            break;
+          case 'GOLD':
+            patterns.push({ dr: dir, dc: -1 }, { dr: dir, dc: 0 }, { dr: dir, dc: 1 });
+            patterns.push({ dr: 0, dc: -1 }, { dr: 0, dc: 1 }, { dr: -dir, dc: 0 });
+            break;
+          case 'SILVER':
+            patterns.push({ dr: dir, dc: -1 }, { dr: dir, dc: 0 }, { dr: dir, dc: 1 });
+            patterns.push({ dr: -dir, dc: -1 }, { dr: -dir, dc: 1 });
+            break;
+          case 'KNIGHT':
+            patterns.push({ dr: dir * 2, dc: -1 }, { dr: dir * 2, dc: 1 });
+            break;
+          case 'LANCE':
+            patterns.push({ dr: dir, dc: 0, slide: true });
+            break;
+          case 'PAWN':
+            patterns.push({ dr: dir, dc: 0 });
+            break;
+        }
+      }
+      
+      return patterns;
+    }
+
+    // 駒を打てる場所を取得
+    function getValidDrops(type) {
+      const drops = [];
+      
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          if (board[row][col]) continue;
+          
+          // 歩と香車は最前列に打てない
+          if (type === 'PAWN' && row === 0) continue;
+          if (type === 'LANCE' && row === 0) continue;
+          // 桂馬は前2列に打てない
+          if (type === 'KNIGHT' && row <= 1) continue;
+          
+          // 二歩チェック
+          if (type === 'PAWN') {
+            let hasPawn = false;
+            for (let r = 0; r < 9; r++) {
+              const p = board[r][col];
+              if (p && p.type === 'PAWN' && p.owner === 'player' && !p.promoted) {
+                hasPawn = true;
+                break;
+              }
+            }
+            if (hasPawn) continue;
+          }
+          
+          drops.push({ row, col });
+        }
+      }
+      
+      return drops;
+    }
+
+    // セルクリック処理
+    function handleCellClick(row, col) {
+      if (!isPlayerTurn || gameOver) return;
+      
+      const piece = board[row][col];
+      
+      // 持ち駒を打つ
+      if (selectedCaptured && selectedCaptured.owner === 'player') {
+        const drops = getValidDrops(selectedCaptured.type);
+        const isValid = drops.some(d => d.row === row && d.col === col);
+        
+        if (isValid && !board[row][col]) {
+          board[row][col] = { type: selectedCaptured.type, owner: 'player', promoted: false };
+          playerCaptured.splice(selectedCaptured.index, 1);
+          selectedCaptured = null;
+          endPlayerTurn();
+          return;
+        }
+      }
+      
+      // 駒を選択
+      if (piece && piece.owner === 'player') {
+        selectedPiece = { row, col };
+        selectedCaptured = null;
+        renderBoard();
+        renderCaptured();
+        return;
+      }
+      
+      // 駒を移動
+      if (selectedPiece) {
+        const moves = getValidMoves(selectedPiece.row, selectedPiece.col, board[selectedPiece.row][selectedPiece.col]);
+        const isValid = moves.some(m => m.row === row && m.col === col);
+        
+        if (isValid) {
+          movePiece(selectedPiece.row, selectedPiece.col, row, col, 'player');
+          selectedPiece = null;
+          endPlayerTurn();
+          return;
+        }
+      }
+      
+      selectedPiece = null;
+      selectedCaptured = null;
+      renderBoard();
+      renderCaptured();
+    }
+
+    // 持ち駒クリック処理
+    function handleCapturedClick(owner, index, type) {
+      if (!isPlayerTurn || gameOver || owner !== 'player') return;
+      
+      selectedPiece = null;
+      selectedCaptured = { owner, index, type };
+      renderBoard();
+      renderCaptured();
+    }
+
+    // 駒を移動
+    function movePiece(fromRow, fromCol, toRow, toCol, owner) {
+      const piece = board[fromRow][fromCol];
+      const captured = board[toRow][toCol];
+      
+      // 相手の駒を取る
+      if (captured) {
+        const capturedType = captured.type;
+        if (owner === 'player') {
+          playerCaptured.push(capturedType);
+        } else {
+          cpuCaptured.push(capturedType);
+        }
+        
+        // 王を取ったら勝利
+        if (capturedType === 'KING') {
+          gameOver = true;
+          showModal(owner === 'player' ? '勝利！' : '敗北...');
+        }
+      }
+      
+      board[toRow][toCol] = piece;
+      board[fromRow][fromCol] = null;
+      
+      // 成り判定
+      const enemyZone = owner === 'player' ? [0, 1, 2] : [6, 7, 8];
+      if (!piece.promoted && PIECES[piece.type].promoted) {
+        if (enemyZone.includes(toRow) || enemyZone.includes(fromRow)) {
+          // 強制成り
+          if (piece.type === 'PAWN' || piece.type === 'LANCE') {
+            if ((owner === 'player' && toRow === 0) || (owner === 'cpu' && toRow === 8)) {
+              piece.promoted = true;
+            }
+          }
+          if (piece.type === 'KNIGHT') {
+            if ((owner === 'player' && toRow <= 1) || (owner === 'cpu' && toRow >= 7)) {
+              piece.promoted = true;
+            }
+          }
+          // 任意成り（プレイヤーは自動で成る、CPUも成る）
+          if (!piece.promoted && enemyZone.includes(toRow)) {
+            piece.promoted = true;
+          }
+        }
+      }
+    }
+
+    // プレイヤーターン終了
+    function endPlayerTurn() {
+      renderBoard();
+      renderCaptured();
+      
+      if (gameOver) return;
+      
+      isPlayerTurn = false;
+      document.getElementById('status').textContent = 'CPUの番...';
+      
+      setTimeout(cpuTurn, 800);
+    }
+
+    // CPUのターン
+    function cpuTurn() {
+      if (gameOver) return;
+      
+      const moves = [];
+      
+      // 全ての駒の移動先を収集
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          const piece = board[row][col];
+          if (piece && piece.owner === 'cpu') {
+            const validMoves = getValidMoves(row, col, piece);
+            validMoves.forEach(m => {
+              let score = Math.random() * 10;
+              const target = board[m.row][m.col];
+              if (target) {
+                // 駒を取れる場合は優先
+                const pieceValues = { KING: 1000, ROOK: 15, BISHOP: 13, GOLD: 9, SILVER: 8, KNIGHT: 6, LANCE: 5, PAWN: 1 };
+                score += pieceValues[target.type] || 0;
+              }
+              // 前進を少し優先
+              if (m.row > row) score += 2;
+              moves.push({ fromRow: row, fromCol: col, toRow: m.row, toCol: m.col, score });
+            });
+          }
+        }
+      }
+      
+      // 持ち駒を打つ
+      cpuCaptured.forEach((type, index) => {
+        const drops = getCpuValidDrops(type);
+        drops.forEach(d => {
+          let score = Math.random() * 5 + 3;
+          moves.push({ drop: true, type, index, toRow: d.row, toCol: d.col, score });
+        });
+      });
+      
+      if (moves.length === 0) {
+        gameOver = true;
+        showModal('勝利！');
+        return;
+      }
+      
+      // スコアが高い手を選ぶ
+      moves.sort((a, b) => b.score - a.score);
+      const best = moves[0];
+      
+      if (best.drop) {
+        board[best.toRow][best.toCol] = { type: best.type, owner: 'cpu', promoted: false };
+        cpuCaptured.splice(best.index, 1);
+      } else {
+        movePiece(best.fromRow, best.fromCol, best.toRow, best.toCol, 'cpu');
+      }
+      
+      isPlayerTurn = true;
+      document.getElementById('status').textContent = 'あなたの番です';
+      renderBoard();
+      renderCaptured();
+    }
+
+    // CPUの駒を打てる場所
+    function getCpuValidDrops(type) {
+      const drops = [];
+      
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          if (board[row][col]) continue;
+          
+          if (type === 'PAWN' && row === 8) continue;
+          if (type === 'LANCE' && row === 8) continue;
+          if (type === 'KNIGHT' && row >= 7) continue;
+          
+          if (type === 'PAWN') {
+            let hasPawn = false;
+            for (let r = 0; r < 9; r++) {
+              const p = board[r][col];
+              if (p && p.type === 'PAWN' && p.owner === 'cpu' && !p.promoted) {
+                hasPawn = true;
+                break;
+              }
+            }
+            if (hasPawn) continue;
+          }
+          
+          drops.push({ row, col });
+        }
+      }
+      
+      return drops;
+    }
+
+    // モーダル表示
+    function showModal(message) {
+      document.getElementById('modal-message').textContent = message;
+      document.getElementById('modal').classList.remove('hidden');
+    }
+
+    // ゲームリセット
+    function resetGame() {
+      document.getElementById('modal').classList.add('hidden');
+      initBoard();
+      document.getElementById('status').textContent = 'あなたの番です';
+      renderBoard();
+      renderCaptured();
+    }
+
+    // 設定変更時の更新
+    async function onConfigChange(newConfig) {
+      config = { ...defaultConfig, ...newConfig };
+      
+      document.getElementById('game-title').textContent = config.game_title || defaultConfig.game_title;
+    }
+
+    // 初期化
+    document.getElementById('reset-btn').addEventListener('click', resetGame);
+    document.getElementById('modal-close').addEventListener('click', resetGame);
+
+    initBoard();
+    renderBoard();
+    renderCaptured();
+
+    // Element SDK初期化
+    if (window.elementSdk) {
+      window.elementSdk.init({
+        defaultConfig,
+        onConfigChange,
+        mapToCapabilities: (cfg) => ({
+          recolorables: [],
+          borderables: [],
+          fontEditable: undefined,
+          fontSizeable: undefined
+        }),
+        mapToEditPanelValues: (cfg) => new Map([
+          ['game_title', cfg.game_title || defaultConfig.game_title]
+        ])
+      });
+    }
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9cbf05813265afbd',t:'MTc3MDc2MjMxNy4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
